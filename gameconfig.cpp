@@ -121,7 +121,15 @@ void* CGameConfig::ResolveSignature(const char* name, char* error, size_t maxlen
 
     void* address = nullptr;
     if (signature[0] == '@')
+    {
         address = dlsym(module->m_hModule, signature + 1);
+        // An export can be data, or on Linux come from a dependency.
+        if (address && !module->ContainsCode(reinterpret_cast<uintptr_t>(address), 1))
+        {
+            if (error && maxlen) snprintf(error, maxlen, "Invalid code address for %s in %s", name, moduleName);
+            return nullptr;
+        }
+    }
     else
     {
         std::istringstream tokens(HexToPattern(signature));
@@ -148,8 +156,22 @@ void* CGameConfig::ResolveSignature(const char* name, char* error, size_t maxlen
             {
                 if (!section.m_bExecutable || section.m_iSize < width) continue;
                 // KHook takes the number of candidate starts, including the last full match.
-                address = KHook::LookupSignature(section.m_pBase, section.m_iSize - width + 1, pattern.c_str());
-                if (address) break;
+                auto* cursor = static_cast<uint8_t*>(section.m_pBase);
+                size_t remaining = section.m_iSize - width + 1;
+                while (remaining)
+                {
+                    auto* match = static_cast<uint8_t*>(KHook::LookupSignature(cursor, remaining, pattern.c_str()));
+                    if (!match) break;
+                    if (address)
+                    {
+                        if (error && maxlen) snprintf(error, maxlen, "Ambiguous signature: %s in %s", name, moduleName);
+                        return nullptr;
+                    }
+                    address = match;
+                    // Include overlapping matches and keep checking later sections.
+                    remaining -= static_cast<size_t>(match - cursor) + 1;
+                    cursor = match + 1;
+                }
             }
         }
     }

@@ -30,22 +30,14 @@ BanMap* addresses::ResolveBanMap(CGameConfig& config, char* error, size_t maxlen
     // LEA r64, [RIP + disp32]. The displacement is relative to the next instruction.
     constexpr size_t instructionSize = 7;
     const auto address = reinterpret_cast<uintptr_t>(instruction);
-    for (const auto& section : module->m_sections)
+    if (module->ContainsCode(address, instructionSize) &&
+        instruction[0] == 0x48 && instruction[1] == 0x8D && (instruction[2] & 0xC7) == 0x05)
     {
-        const auto start = reinterpret_cast<uintptr_t>(section.m_pBase);
-        if (!section.m_bExecutable || section.m_iSize < instructionSize ||
-            address < start || address - start > section.m_iSize - instructionSize)
-            continue;
-
-        if (instruction[0] != 0x48 || instruction[1] != 0x8D || (instruction[2] & 0xC7) != 0x05)
-            break;
-
         int32_t displacement;
         std::memcpy(&displacement, instruction + 3, sizeof(displacement));
         const auto target = address + instructionSize + static_cast<intptr_t>(displacement);
         if (target % alignof(BanMap) == 0 && module->ContainsData(target, sizeof(BanMap)))
             return reinterpret_cast<BanMap*>(target);
-        break;
     }
 
     if (error && maxlen)

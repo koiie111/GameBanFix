@@ -119,11 +119,15 @@ class CModule
     }
 
     bool IsValid() const { return m_hModule && m_base && m_size; }
-    bool ContainsData(uintptr_t address, size_t size) const
+    bool ContainsCode(uintptr_t address, size_t size) const { return Contains(address, size, &Section::m_bExecutable); }
+    bool ContainsData(uintptr_t address, size_t size) const { return Contains(address, size, &Section::m_bWritable); }
+
+  private:
+    bool Contains(uintptr_t address, size_t size, bool Section::*flag) const
     {
         for (const auto& section : m_sections)
         {
-            if (!section.m_bWritable) continue;
+            if (!(section.*flag)) continue;
             const auto start = reinterpret_cast<uintptr_t>(section.m_pBase);
             if (size <= section.m_iSize && address >= start && address - start <= section.m_iSize - size)
                 return true;
@@ -131,6 +135,7 @@ class CModule
         return false;
     }
 
+  public:
     void* FindSignature(const byte* pData, size_t iSigLength, int& error)
     {
         unsigned char* pMemory;
