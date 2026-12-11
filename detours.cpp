@@ -19,25 +19,17 @@
 #include "detours.h"
 #include "convar.h"
 #include "gameconfig.h"
-#include "khook_helpers.h"
 
-KHOOK_FUNCTION(GameSystem_Think_CheckSteamBan, Detour_GameSystem_Think_CheckSteamBan, Detour_GameSystem_Think_CheckSteamBan_Post);
+#include <atomic>
 
-std::vector<CKHookBase*>& GetKHookList()
-{
-    static std::vector<CKHookBase*> s_vecSigHooks;
-    return s_vecSigHooks;
-}
-
-void InitKHooks()
-{
-    for (auto hook : GetKHookList())
-        hook->Configure();
-}
+namespace {
+BanMap* banMap = nullptr;
+std::atomic<BanMap*> activeBanMap{nullptr};
 
 KHook::Return<void> Detour_GameSystem_Think_CheckSteamBan()
 {
-    auto pMap = addresses::sm_mapGcBanInformation;
+    auto* pMap = activeBanMap.load(std::memory_order_relaxed);
+    if (!pMap || pMap->Count() == 0) return { KHook::Action::Ignore };
     static ConVarRefAbstract sv_kick_players_with_cooldown("sv_kick_players_with_cooldown");
 
     // Fix competitive cooldowns still being applied without sv_kick_players_with_cooldown 2
@@ -59,11 +51,49 @@ KHook::Return<void> Detour_GameSystem_Think_CheckSteamBan()
 
 KHook::Return<void> Detour_GameSystem_Think_CheckSteamBan_Post()
 {
-    auto pMap = addresses::sm_mapGcBanInformation;
+    auto* pMap = activeBanMap.load(std::memory_order_relaxed);
 
     // After player has been kicked, remove any ban entries, to prevent spreading to all new joining players
     // Implementation shared by @aiolos1045
-    if (pMap->Count() > 0) pMap->RemoveAll();
+    if (pMap && pMap->Count() > 0) pMap->RemoveAll();
 
     return { KHook::Action::Ignore };
+}
+
+class CheckSteamBanHook : public KHook::Function<void>
+{
+  public:
+    CheckSteamBanHook() : Function(Detour_GameSystem_Think_CheckSteamBan, Detour_GameSystem_Think_CheckSteamBan_Post) {}
+    bool IsRegistered() const { return _associated_hook_id != KHook::INVALID_HOOK; }
+};
+
+// Metamod owns registered hook IDs and removes them before closing the plugin.
+CheckSteamBanHook checkSteamBanHook;
+} // namespace
+
+bool InitBanHook(CGameConfig& config, char* error, size_t maxlen)
+{
+    auto* map = addresses::ResolveBanMap(config, error, maxlen);
+    if (!map) return false;
+
+    constexpr const char* signature = "GameSystem_Think_CheckSteamBan";
+    auto* address = config.ResolveSignature(signature, error, maxlen);
+    if (!address) return false;
+
+    checkSteamBanHook.Configure(address);
+    if (!checkSteamBanHook.IsRegistered())
+    {
+        if (error && maxlen) snprintf(error, maxlen, "KHook could not register %s", signature);
+        return false;
+    }
+
+    banMap = map;
+    SetBanHookActive(true);
+    Message("Registered %s at %p", signature, address);
+    return true;
+}
+
+void SetBanHookActive(bool active)
+{
+    activeBanMap.store(active ? banMap : nullptr, std::memory_order_relaxed);
 }

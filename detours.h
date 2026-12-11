@@ -21,7 +21,5 @@
 #include "addresses.h"
 #include "khook.hpp"
 
-void InitKHooks();
-
-KHook::Return<void> Detour_GameSystem_Think_CheckSteamBan();
-KHook::Return<void> Detour_GameSystem_Think_CheckSteamBan_Post();
+bool InitBanHook(CGameConfig& config, char* error, size_t maxlen);
+void SetBanHookActive(bool active);

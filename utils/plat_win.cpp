@@ -38,9 +38,13 @@ void CModule::InitializeSections()
 	for (int i = 0; i < pNtHeader->FileHeader.NumberOfSections; i++)
 	{
 		Section section;
-		section.m_szName = (char*)pSectionHeader[i].Name;
+		const auto& header = pSectionHeader[i];
+		const char* name = reinterpret_cast<const char*>(header.Name);
+		section.m_szName.assign(name, strnlen(name, sizeof(header.Name)));
 		section.m_pBase = (void*)((uint8_t*)m_base + pSectionHeader[i].VirtualAddress);
-		section.m_iSize = pSectionHeader[i].SizeOfRawData;
+		section.m_iSize = header.Misc.VirtualSize;
+		section.m_bWritable = (header.Characteristics & IMAGE_SCN_MEM_WRITE) != 0;
+		section.m_bExecutable = (header.Characteristics & IMAGE_SCN_MEM_EXECUTE) != 0;
 
 		m_sections.push_back(std::move(section));
 	}
