@@ -34,19 +34,6 @@
 #define GAMEBIN "/csgo/bin/linuxsteamrt64/"
 #endif
 
-namespace modules {
-inline CModule* engine;
-inline CModule* tier0;
-inline CModule* server;
-inline CModule* schemasystem;
-inline CModule* vscript;
-inline CModule* client;
-inline CModule* networksystem;
-#ifdef _WIN32
-inline CModule* hammer;
-#endif
-} // namespace modules
-
 // Can't be forward-declared, can't include cgamerules.h.. just define it here
 struct CGcBanInformation_t
 {
@@ -56,9 +43,9 @@ struct CGcBanInformation_t
     uint32_t m_uiAccountId;
 };
 
-namespace addresses {
-bool Initialize(CGameConfig* g_GameConfig);
-bool InitializeBanMap();
+using BanMap = CUtlOrderedMap<uint32, CGcBanInformation_t, uint32>;
 
-inline CUtlOrderedMap<uint32, CGcBanInformation_t, uint32>* sm_mapGcBanInformation;
+namespace addresses {
+constexpr const char* BanMapSignature = "CCSGameRules__sm_mapGcBanInformation";
+BanMap* ResolveBanMap(CGameConfig& config, char* error, size_t maxlen);
 } // namespace addresses

@@ -5,11 +5,7 @@
 
 #include <ISmmPlugin.h>
 #include "engine2/ivengineserver2.h"
-#include "igameevents.h"
 #include "tier0/commonmacros.h"
-#include "networksystem/inetworkserializer.h"
-#include "edict.h"
-#include "playerslot.h"
 #include "khook.hpp"
 
 #ifdef AMBUILD
@@ -18,16 +14,13 @@
 #include "version_gen_placeholder.h"
 #endif
 
-class GameBanFix : public ISmmPlugin, public IMetamodListener
+class GameBanFix : public ISmmPlugin
 {
   public:
     bool Load(PluginId id, ISmmAPI* ismm, char* error, size_t maxlen, bool late);
     bool Unload(char* error, size_t maxlen);
     bool Pause(char* error, size_t maxlen);
     bool Unpause(char* error, size_t maxlen);
-    void AllPluginsLoaded();
-    void OnLevelInit(char const* pMapName, char const* pMapEntities, char const* pOldLevel, char const* pLandmarkName, bool loadGame, bool background);
-    void OnLevelShutdown();
 
   public:
     const char* GetAuthor() override { return PLUGIN_AUTHOR; }

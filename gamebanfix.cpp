@@ -2,17 +2,10 @@
 #include "gamebanfix.h"
 #include "gameconfig.h"
 #include "detours.h"
-#include "khook_helpers.h"
-#include "utils/module.h"
-#include "schemasystem/schemasystem.h"
-#include <keyvalues.h>
-#include "gameentitysystem.h"
+#include "convar.h"
+#include "filesystem/ifilesystem.h"
 
-CSchemaSystem* g_pSchemaSystem2 = nullptr;
 IVEngineServer2* g_pEngineServer2 = nullptr;
-CGameConfig* g_GameConfig = nullptr;
-
-bool g_bRequiredInitLoaded = true;
 
 GameBanFix g_Plugin;
 
@@ -47,10 +40,14 @@ bool GameBanFix::Load(PluginId id, ISmmAPI* ismm, char* error, size_t maxlen, bo
 {
     PLUGIN_SAVEVARS();
 
-    GET_V_IFACE_CURRENT(GetEngineFactory, g_pSchemaSystem2, CSchemaSystem, SCHEMASYSTEM_INTERFACE_VERSION);
+    if (!KHook::__exported__khook)
+    {
+        if (error && maxlen) snprintf(error, maxlen, "Metamod KHook interface is unavailable");
+        return false;
+    }
+
     GET_V_IFACE_ANY(GetFileSystemFactory, g_pFullFileSystem, IFileSystem, FILESYSTEM_INTERFACE_VERSION);
     GET_V_IFACE_CURRENT(GetEngineFactory, g_pEngineServer2, IVEngineServer2, SOURCE2ENGINETOSERVER_INTERFACE_VERSION);
-    GET_V_IFACE_CURRENT(GetEngineFactory, g_pGameResourceServiceServer, IGameResourceService, GAMERESOURCESERVICESERVER_INTERFACE_VERSION);
     GET_V_IFACE_CURRENT(GetEngineFactory, g_pCVar, ICvar, CVAR_INTERFACE_VERSION);
 
     CBufferStringGrowable<256> gamedirpath;
@@ -67,43 +64,31 @@ bool GameBanFix::Load(PluginId id, ISmmAPI* ismm, char* error, size_t maxlen, bo
     Message("Loading %s for game: %s\n", gamedataPath, gamedirname.c_str());
 #endif
 
-    g_GameConfig = new CGameConfig(gamedirname, gamedataPath);
+    CGameConfig config(gamedirname, gamedataPath);
     char conf_error[255] = "";
-    if (!g_GameConfig->Init(g_pFullFileSystem, conf_error, sizeof(conf_error)))
+    if (!config.Init(g_pFullFileSystem, conf_error, sizeof(conf_error)))
     {
-        snprintf(error, maxlen, "Could not read %s: %s", g_GameConfig->GetPath().c_str(), conf_error);
-        Error("%s\n", error);
+        if (error && maxlen) snprintf(error, maxlen, "Could not read %s: %s", gamedataPath, conf_error);
         return false;
     }
 
-    if (!addresses::Initialize(g_GameConfig))
-    {
-        snprintf(error, maxlen, "Could not initialize addresses. Signatures are likely outdated.");
-        Error("%s\n", error);
-        return false;
-    }
+    return InitBanHook(config, error, maxlen);
+}
 
-    InitKHooks();
-
-    if (!g_bRequiredInitLoaded)
-    {
-        snprintf(error, maxlen, "One or more address lookups failed, please refer to startup logs for more information");
-        return false;
-    }
-
+bool GameBanFix::Unload(char* error, size_t maxlen)
+{
+    SetBanHookActive(false);
     return true;
 }
 
-bool GameBanFix::Unload(char* error, size_t maxlen) { return true; }
-
-bool GameBanFix::Pause(char* error, size_t maxlen) { return true; }
-
-bool GameBanFix::Unpause(char* error, size_t maxlen) { return true; }
-
-void GameBanFix::AllPluginsLoaded() {}
-
-void GameBanFix::OnLevelInit(char const* pMapName, char const* pMapEntities, char const* pOldLevel, char const* pLandmarkName, bool loadGame, bool background)
+bool GameBanFix::Pause(char* error, size_t maxlen)
 {
+    SetBanHookActive(false);
+    return true;
 }
 
-void GameBanFix::OnLevelShutdown() {}
+bool GameBanFix::Unpause(char* error, size_t maxlen)
+{
+    SetBanHookActive(true);
+    return true;
+}

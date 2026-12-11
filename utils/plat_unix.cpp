@@ -53,19 +53,17 @@ int GetModuleInformation(HINSTANCE hModule, void** base, size_t* length, std::ve
 	link_map* lmap;
 	if (dlinfo(hModule, RTLD_DI_LINKMAP, &lmap) != 0)
 	{
-		dlclose(hModule);
 		return 1;
 	}
 
 	int fd = open(lmap->l_name, O_RDONLY);
 	if (fd == -1)
 	{
-		dlclose(hModule);
 		return 2;
 	}
 
 	struct stat st;
-	if (fstat(fd, &st) == 0)
+	if (fstat(fd, &st) == 0 && st.st_size >= sizeof(ElfW(Ehdr)))
 	{
 		void* map = mmap(nullptr, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
 		if (map != MAP_FAILED)
@@ -95,6 +93,8 @@ int GetModuleInformation(HINSTANCE hModule, void** base, size_t* length, std::ve
 				section.m_szName = strTab + shdr->sh_name;
 				section.m_pBase = reinterpret_cast<void*>(lmap->l_addr + shdr->sh_addr);
 				section.m_iSize = shdr->sh_size;
+				section.m_bWritable = (shdr->sh_flags & (SHF_ALLOC | SHF_WRITE)) == (SHF_ALLOC | SHF_WRITE);
+				section.m_bExecutable = (shdr->sh_flags & (SHF_ALLOC | SHF_EXECINSTR)) == (SHF_ALLOC | SHF_EXECINSTR);
 				m_sections.push_back(section);
 			}
 
@@ -104,7 +104,7 @@ int GetModuleInformation(HINSTANCE hModule, void** base, size_t* length, std::ve
 
 	close(fd);
 
-	return 0;
+	return *base && *length ? 0 : 3;
 }
 
 static int parse_prot(const char* s)
