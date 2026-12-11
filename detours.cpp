@@ -29,7 +29,7 @@ std::atomic<BanMap*> activeBanMap{nullptr};
 KHook::Return<void> Detour_GameSystem_Think_CheckSteamBan()
 {
     auto* pMap = activeBanMap.load(std::memory_order_relaxed);
-    if (!pMap) return { KHook::Action::Ignore };
+    if (!pMap || pMap->Count() == 0) return { KHook::Action::Ignore };
     static ConVarRefAbstract sv_kick_players_with_cooldown("sv_kick_players_with_cooldown");
 
     // Fix competitive cooldowns still being applied without sv_kick_players_with_cooldown 2
