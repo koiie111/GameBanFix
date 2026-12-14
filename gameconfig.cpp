@@ -1,6 +1,8 @@
 #include "gameconfig.h"
 #include "addresses.h"
 #include "khook.hpp"
+#include <cctype>
+#include <sstream>
 
 CGameConfig::CGameConfig(const std::string& gameDir, const std::string& path)
 {
@@ -84,91 +86,103 @@ const char* CGameConfig::GetLibrary(const std::string& name)
     return it->second.c_str();
 }
 
-CModule** CGameConfig::GetModule(const char* name)
+void* CGameConfig::ResolveSignature(const char* name, char* error, size_t maxlen, CModule** resolvedModule)
 {
-    const char* library = this->GetLibrary(name);
-    if (!library) return nullptr;
-
-    if (strcmp(library, "engine") == 0) return &modules::engine;
-    else if (strcmp(library, "server") == 0)
-        return &modules::server;
-    else if (strcmp(library, "client") == 0)
-        return &modules::client;
-    else if (strcmp(library, "vscript") == 0)
-        return &modules::vscript;
-    else if (strcmp(library, "tier0") == 0)
-        return &modules::tier0;
-    else if (strcmp(library, "networksystem") == 0)
-        return &modules::networksystem;
-#ifdef _WIN32
-    else if (strcmp(library, "hammer") == 0)
-        return &modules::hammer;
-#endif
-    return nullptr;
-}
-
-bool CGameConfig::IsSymbol(const char* name)
-{
-    const char* sigOrSymbol = this->GetSignature(name);
-    if (!sigOrSymbol || strlen(sigOrSymbol) <= 0)
+    const char* signature = GetSignature(name);
+    if (!signature || !signature[0] || (signature[0] == '@' && !signature[1]))
     {
-        Error("Missing signature or symbol: %s\n", name);
-        return false;
-    }
-    return sigOrSymbol[0] == '@';
-}
-
-const char* CGameConfig::GetSymbol(const char* name)
-{
-    const char* symbol = this->GetSignature(name);
-
-    if (!symbol || strlen(symbol) <= 1)
-    {
-        Error("Missing symbol: %s\n", name);
+        if (error && maxlen) snprintf(error, maxlen, "Missing signature or symbol: %s", name);
         return nullptr;
     }
-    return symbol + 1;
-}
 
-void* CGameConfig::ResolveSignature(const char* name)
-{
-    CModule** module = this->GetModule(name);
-    if (!module || !(*module))
+    const char* library = GetLibrary(name);
+    const char* path = ROOTBIN;
+    const char* moduleName = library;
+    if (library && strcmp(library, "server") == 0) path = GAMEBIN;
+    else if (library && strcmp(library, "client") == 0 && !CommandLine()->HasParm("-dedicated")) path = GAMEBIN;
+    else if (library && strcmp(library, "engine") == 0) moduleName = "engine2";
+#ifdef _WIN32
+    else if (library && strcmp(library, "hammer") == 0 && CommandLine()->HasParm("-tools")) moduleName = "tools/hammer";
+#endif
+    else if (!library || (strcmp(library, "tier0") != 0 && strcmp(library, "vscript") != 0 &&
+                          strcmp(library, "networksystem") != 0))
     {
-        Error("Invalid Module %s", name);
+        if (error && maxlen) snprintf(error, maxlen, "Unsupported library '%s' for %s", library ? library : "", name);
+        return nullptr;
+    }
+
+    auto& module = m_modules[library];
+    if (!module) module = std::make_unique<CModule>(path, moduleName);
+    if (!module->IsValid())
+    {
+        if (error && maxlen) snprintf(error, maxlen, "Could not read module '%s' for %s", moduleName, name);
         return nullptr;
     }
 
     void* address = nullptr;
-    if (this->IsSymbol(name))
+    if (signature[0] == '@')
     {
-        const char* symbol = this->GetSymbol(name);
-        if (!symbol)
+        address = dlsym(module->m_hModule, signature + 1);
+        // An export can be data, or on Linux come from a dependency.
+        if (address && !module->ContainsCode(reinterpret_cast<uintptr_t>(address), 1))
         {
-            Error("Invalid symbol for %s", name);
+            if (error && maxlen) snprintf(error, maxlen, "Invalid code address for %s in %s", name, moduleName);
             return nullptr;
         }
-        address = dlsym((*module)->m_hModule, symbol);
     }
     else
     {
-        const char* signature = this->GetSignature(name);
-        if (!signature)
+        std::istringstream tokens(HexToPattern(signature));
+        std::string pattern;
+        size_t width = 0;
+        bool hasFixedByte = false;
+        for (std::string token; tokens >> token; ++width)
         {
-            Error("Failed to find signature for %s", name);
-            return nullptr;
+            const bool wildcard = token == "?" || token == "??";
+            const bool byte = token.size() == 2 &&
+                std::isxdigit(static_cast<unsigned char>(token[0])) && std::isxdigit(static_cast<unsigned char>(token[1]));
+            if (!wildcard && !byte)
+            {
+                if (error && maxlen) snprintf(error, maxlen, "Malformed signature: %s", name);
+                return nullptr;
+            }
+            if (width != 0) pattern += ' ';
+            pattern += wildcard ? "?" : token;
+            hasFixedByte |= byte;
         }
-
-        std::string pattern = HexToPattern(signature);
-
-        address = KHook::LookupSignature((*module)->m_base, (*module)->m_size, pattern.c_str());
+        if (hasFixedByte)
+        {
+            for (const auto& section : module->m_sections)
+            {
+                if (!section.m_bExecutable || section.m_iSize < width) continue;
+                // KHook takes the number of candidate starts, including the last full match.
+                auto* cursor = static_cast<uint8_t*>(section.m_pBase);
+                size_t remaining = section.m_iSize - width + 1;
+                while (remaining)
+                {
+                    auto* match = static_cast<uint8_t*>(KHook::LookupSignature(cursor, remaining, pattern.c_str()));
+                    if (!match) break;
+                    if (address)
+                    {
+                        if (error && maxlen) snprintf(error, maxlen, "Ambiguous signature: %s in %s", name, moduleName);
+                        return nullptr;
+                    }
+                    address = match;
+                    // Include overlapping matches and keep checking later sections.
+                    remaining -= static_cast<size_t>(match - cursor) + 1;
+                    cursor = match + 1;
+                }
+            }
+        }
     }
 
     if (!address)
     {
-        Error("Failed to find address for %s", name);
+        if (error && maxlen) snprintf(error, maxlen, "Could not resolve %s in %s", name, moduleName);
         return nullptr;
     }
+
+    if (resolvedModule) *resolvedModule = module.get();
     return address;
 }
 
@@ -177,12 +191,11 @@ std::string CGameConfig::GetDirectoryName(const std::string& directoryPathInput)
 {
     std::string directoryPath = std::string(directoryPathInput);
 
-    size_t found = std::string(directoryPath).find_last_of("/\\");
-    if (found != std::string::npos)
-    {
-        return std::string(directoryPath, found + 1);
-    }
-    return "";
+    const auto end = directoryPath.find_last_not_of("/\\");
+    if (end == std::string::npos) return {};
+    const auto separator = directoryPath.find_last_of("/\\", end);
+    const auto start = separator == std::string::npos ? 0 : separator + 1;
+    return directoryPath.substr(start, end - start + 1);
 }
 
 std::string CGameConfig::HexToPattern(const char* src)

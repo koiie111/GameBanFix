@@ -77,25 +77,32 @@ class SignatureIterator
 class CModule
 {
   public:
+    CModule(const CModule&) = delete;
+    CModule& operator=(const CModule&) = delete;
+
     CModule(const char* path, const char* module) : m_pszModule(module), m_pszPath(path)
     {
         char szModule[MAX_PATH];
 
         V_snprintf(szModule, MAX_PATH, "%s%s%s%s%s", Plat_GetGameDirectory(), path, MODULE_PREFIX, m_pszModule, MODULE_EXT);
 
-        m_hModule = dlmount(szModule);
+#ifdef _WIN32
+        GetModuleHandleExA(0, szModule, &m_hModule);
+#else
+        m_hModule = dlopen(szModule, RTLD_NOW | RTLD_NOLOAD);
+#endif
 
-        if (!m_hModule) Error("Could not find %s\n", szModule);
+        if (!m_hModule) return;
 
 #ifdef _WIN32
-        MODULEINFO m_hModuleInfo;
-        GetModuleInformation(GetCurrentProcess(), m_hModule, &m_hModuleInfo, sizeof(m_hModuleInfo));
+        MODULEINFO m_hModuleInfo{};
+        if (!GetModuleInformation(GetCurrentProcess(), m_hModule, &m_hModuleInfo, sizeof(m_hModuleInfo))) return;
 
         m_base = (void*)m_hModuleInfo.lpBaseOfDll;
         m_size = m_hModuleInfo.SizeOfImage;
         InitializeSections();
 #else
-        if (int e = GetModuleInformation(m_hModule, &m_base, &m_size, m_sections)) Error("Failed to get module info for %s, error %d\n", szModule, e);
+        if (GetModuleInformation(m_hModule, &m_base, &m_size, m_sections) != 0) return;
 #endif
 
 #ifdef DEBUG
@@ -106,6 +113,29 @@ class CModule
 #endif
     }
 
+    ~CModule()
+    {
+        if (m_hModule) dlclose(m_hModule);
+    }
+
+    bool IsValid() const { return m_hModule && m_base && m_size; }
+    bool ContainsCode(uintptr_t address, size_t size) const { return Contains(address, size, &Section::m_bExecutable); }
+    bool ContainsData(uintptr_t address, size_t size) const { return Contains(address, size, &Section::m_bWritable); }
+
+  private:
+    bool Contains(uintptr_t address, size_t size, bool Section::*flag) const
+    {
+        for (const auto& section : m_sections)
+        {
+            if (!(section.*flag)) continue;
+            const auto start = reinterpret_cast<uintptr_t>(section.m_pBase);
+            if (size <= section.m_iSize && address >= start && address - start <= section.m_iSize - size)
+                return true;
+        }
+        return false;
+    }
+
+  public:
     void* FindSignature(const byte* pData, size_t iSigLength, int& error)
     {
         unsigned char* pMemory;
@@ -171,8 +201,8 @@ class CModule
   public:
     const char* m_pszModule;
     const char* m_pszPath;
-    HINSTANCE m_hModule;
-    void* m_base;
-    size_t m_size;
+    HINSTANCE m_hModule = nullptr;
+    void* m_base = nullptr;
+    size_t m_size = 0;
     std::vector<Section> m_sections;
 };

@@ -1,6 +1,8 @@
 #pragma once
 
 #include "keyvalues.h"
+#include "utils/module.h"
+#include <memory>
 
 #include <cstdint>
 #include <string>
@@ -11,6 +13,8 @@ class CModule;
 class CGameConfig
 {
   public:
+    CGameConfig(const CGameConfig&) = delete;
+    CGameConfig& operator=(const CGameConfig&) = delete;
     CGameConfig(const std::string& gameDir, const std::string& path);
     ~CGameConfig();
 
@@ -18,12 +22,8 @@ class CGameConfig
     const std::string GetPath();
     const char* GetLibrary(const std::string& name);
     const char* GetSignature(const std::string& name);
-    const char* GetSymbol(const char* name);
     int GetOffset(const std::string& name);
-    void* GetAddress(const std::string& name, void* engine, void* server, char* error, int maxlen);
-    CModule** GetModule(const char* name);
-    bool IsSymbol(const char* name);
-    void* ResolveSignature(const char* name);
+    void* ResolveSignature(const char* name, char* error, size_t maxlen, CModule** resolvedModule = nullptr);
     static std::string GetDirectoryName(const std::string& directoryPathInput);
     static std::string HexToPattern(const char* src);
 
@@ -33,8 +33,6 @@ class CGameConfig
     KeyValues* m_pKeyValues;
     std::unordered_map<std::string, int> m_umOffsets;
     std::unordered_map<std::string, std::string> m_umSignatures;
-    std::unordered_map<std::string, void*> m_umAddresses;
+    std::unordered_map<std::string, std::unique_ptr<CModule>> m_modules;
     std::unordered_map<std::string, std::string> m_umLibraries;
 };
-
-extern CGameConfig* g_GameConfig;
